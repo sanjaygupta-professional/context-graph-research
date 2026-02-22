@@ -1,0 +1,460 @@
+You’re describing a cluster of ideas that are **converging fast** in 2024–2026:
+
+* **Knowledge Graphs (KGs)**: “what we know” (entities + relationships).
+* **Context Graphs (CGs)**: “what matters *right now* for this task/user/system, and *why*,” usually by adding **time, provenance/lineage, operational metadata, and decision traces** on top of (or alongside) a KG.
+* **Decision tracing / provenance**: “how did we get this output/decision?” across **data → retrieval → model calls → tool calls → final answer**.
+
+What makes this feel like “systems thinking” is correct: a context graph is rarely useful alone. It becomes powerful when it’s one part of a **full agent/enterprise AI stack**.
+
+Below is a structured map of **what exists today**, **who’s building it**, **how it’s implemented**, **the research base**, and **where the gaps/opportunities are**.
+
+---
+
+## 1) What “context graph” means right now (it’s not one single definition)
+
+In 2026, “context graph” is being used in at least **three overlapping ways**:
+
+### A) Academic meaning: a KG that explicitly models context per fact
+
+A concrete academic definition appears in the **“Context Graph”** paper (Xu et al., 2024): classic triple KGs (s, r, o) miss contextual info like **temporal validity** and **provenance**, so they propose “context graphs” that incorporate **time validity, geographic location, and source provenance**, and a reasoning paradigm (CGR³) that retrieves/ranks contexts and reasons whether enough info is present. ([arXiv][1])
+
+Think: **a more faithful, queryable representation of reality** than a static triple KG.
+
+### B) Agent engineering meaning: a graph-shaped memory + decision trace for agents
+
+This is the “agents need memory + explainability” interpretation: you store **entities, episodes, tool calls, intermediate steps, outcomes**, and use the graph to retrieve the right subset for the next step, plus keep an audit trail.
+
+You see this explicitly in:
+
+* **Zep / Graphiti** (temporal KG engine for agent memory; “dynamic, temporally-aware knowledge graph”). ([arXiv][2])
+* **Neo4j Agent Memory** (short-term + long-term + reasoning memory; reasoning memory stores reasoning traces and tool calls). ([GitHub][3])
+
+### C) Data/enterprise meaning: operational metadata + governance + lineage + decisions
+
+Here “context graph” is closer to “active metadata graph / governance graph”: it connects data assets, definitions, policies, lineage, owners, and decision traces so systems can answer “what is this, who owns it, can I use it, what will break if I change it?”
+
+Atlan’s definition is a clear example: context graphs extend knowledge graphs with **operational metadata, governance policies, lineage/temporal context, and decision traces**. ([Atlan][4])
+
+**Practical takeaway:** most real systems combine **(A) contextualized facts**, **(B) agent memory + decisions**, and **(C) governance/lineage** into one “context layer,” even if they don’t store it as one physical graph.
+
+---
+
+## 2) How a context graph relates to a knowledge graph
+
+A clean way to think about it:
+
+### Knowledge Graph (KG)
+
+* Primary job: represent **domain knowledge** (entities, relations).
+* Good at: stable semantics, multi-hop reasoning, disambiguation.
+
+### Context Graph (CG)
+
+A context graph is usually **KG + extra dimensions** + **operational signals**:
+
+1. **Temporal validity** (when a fact was true; when it was observed/ingested)
+
+   * Graphiti highlights a **bi-temporal** model: track event time vs ingestion time; edges have validity intervals. ([Graph Database & Analytics][5])
+
+2. **Provenance / lineage** (where did this node/edge come from? which document, tool output, dataset, person?)
+
+   * The W3C PROV family is the canonical standard model for provenance (entities, activities, agents). ([W3C][6])
+
+3. **Decision traces** (what goal/intent, what retrieval, what tools, what intermediate results, what final action?)
+
+   * Neo4j Agent Memory explicitly models “reasoning memory” for traces/steps/tool calls. ([DeepWiki][7])
+   * Decision provenance research frames this broadly as exposing decision pipelines across systems-of-systems. 
+
+4. **Permissions & governance** (who can see/use what; policy constraints)
+
+   * This is central in the enterprise “context graph” framing. ([Atlan][4])
+
+So, you can accurately describe a context graph as:
+
+* **an extension of a KG**, or
+* **an overlay on a KG**, or
+* **a union** of KG + metadata/provenance graphs + agent memory graphs,
+
+depending on your architecture.
+
+---
+
+## 3) The “bigger system” where context graphs become the important piece
+
+Here’s the agent/system architecture where “context graph” becomes the backbone (not the whole product):
+
+### Component 1: Ingestion + extraction layer
+
+* Pull from documents, tickets, DBs, APIs, conversations, tool outputs.
+* Extract entities/relations/events + normalize + de-duplicate.
+* Example: Neo4j agent-memory uses multi-stage extraction (spaCy/GLiNER/LLM fallback) and a configurable schema. ([GitHub][3])
+
+### Component 2: Knowledge store layer (plural)
+
+Most modern systems are hybrid:
+
+* **Graph DB / triple store** (relationships, constraints, traversal)
+* **Vector index** (semantic similarity)
+* **Document store** (source-of-truth text, citations)
+
+GraphRAG systems explicitly frame this: graph structure complements baseline vector RAG. ([Microsoft GitHub][8])
+
+### Component 3: Context assembly layer (this is where the “context graph” lives)
+
+This layer chooses *what context to present* to the model for a query/task:
+
+* Retrieve a **subgraph** (entities, neighbors, events, prior decisions)
+* Retrieve supporting **documents/chunks**
+* Apply **filters** (time window, permissions, trust score, relevance)
+* Produce a compact “context package” for the LLM
+
+This is the core promise of tools like **TrustGraph** (continuous context graph + serve structured context). ([GitHub][9])
+
+### Component 4: Reasoning + planning layer (LLM/agent)
+
+* Plans actions
+* Calls tools
+* Updates memory/graph
+* Produces answers/actions
+
+Agent-memory products position memory graphs as the missing piece for agents moving beyond stateless calls. ([Graph Database & Analytics][10])
+
+### Component 5: Tracing / observability layer (decision tracing in practice)
+
+This is where “decision tracing” becomes real:
+
+* log inputs, retrieval results, tool calls, outputs, costs, latencies
+* connect these logs back into the context graph (provenance edges)
+
+Concrete technologies:
+
+* **OpenTelemetry**-compatible tracing into LLM observability platforms like **LangSmith**. ([LangChain Docs][11])
+* **Langfuse** as an open-source LLM tracing/observability platform. ([Langfuse][12])
+
+### Component 6: Governance + evaluation + safety layer
+
+* permissioning, PII handling, policy enforcement
+* offline/online evals (retrieval quality, hallucination rate, drift)
+* audit requirements (especially enterprise + regulated domains)
+
+**Why context graphs matter here:** once you need *auditability, temporal truth, and “why” explanations*, plain vector RAG + chat history stops being sufficient.
+
+---
+
+## 4) Technologies that exist today (and how they’re implemented)
+
+I’ll group by what you’re actually trying to build.
+
+---
+
+### A) GraphRAG (graph-enhanced retrieval for corpora)
+
+**What it is:** build a graph index of a document corpus (entities + relationships), often plus hierarchical summaries; at query time retrieve relevant subgraphs + summaries + source text.
+
+**Key implementations**
+
+* **Microsoft GraphRAG** (open source) + the paper “From Local to Global…” describes: build an entity graph from docs, then “community summaries” for clusters; query uses local + global mechanisms. ([GitHub][13])
+* **LazyGraphRAG** (Microsoft Research) reduces upfront summarization/indexing cost by deferring some work until the query is known. ([Microsoft][14])
+* **Neo4j GraphRAG for Python** includes both retrieval patterns and a “KG Builder” pipeline for constructing a KG from unstructured data. ([GitHub][15])
+
+**Who’s working on it (examples)**
+
+* Microsoft Research (GraphRAG, LazyGraphRAG). ([Microsoft][16])
+* Neo4j (GraphRAG package + docs). ([GitHub][15])
+
+**Academic consolidation**
+
+* A 2025 survey: “Retrieval-Augmented Generation with Graphs (GraphRAG)” reviews domain-specific techniques and challenges. ([arXiv][17])
+
+---
+
+### B) Temporal / contextual knowledge graphs (facts with “when/where/source”)
+
+**What it is:** represent not just “(A, worksAt, B)” but “(A, worksAt, B) was true from t1–t2, asserted by source S, observed in region R” etc.
+
+**Research examples**
+
+* “Context Graph” paper (Xu et al., 2024) is a direct “KG → CG” framing emphasizing temporal dynamics + provenance and shows improvements in KG completion / KGQA. ([arXiv][1])
+* Temporal KG representation learning is an active area with surveys (useful if you care about time consistency and temporal reasoning). ([arXiv][18])
+
+**Implementation patterns**
+
+* Property graph: put time/provenance as **edge properties**
+* RDF-star / named graphs / quads: attach provenance and contextual assertions
+* Bi-temporal models: track “valid time” vs “transaction/ingest time” (Graphiti emphasizes this idea). ([Graph Database & Analytics][5])
+
+---
+
+### C) Agent memory as a graph (context graphs for “who said what, what happened, what we decided”)
+
+This is the most directly aligned with “context graph + decision tracing + intent.”
+
+#### 1) Zep + Graphiti (open source Graphiti; product around memory)
+
+* Zep proposes a memory layer service for agents; core is **Graphiti**, described as a **temporally-aware KG engine** synthesizing conversational + business data and maintaining historical relationships; they evaluate against memory benchmarks (DMR, LongMemEval). ([arXiv][2])
+* Graphiti is open-sourced as “Build Real-Time Knowledge Graphs for AI Agents.” ([GitHub][19])
+
+#### 2) Neo4j Agent Memory (Neo4j Labs; open source)
+
+* Positions “context graphs” as requiring **three memory types**: short-term, long-term, reasoning memory; reasoning memory stores traces/tool calls/steps so the agent can learn from patterns. ([GitHub][3])
+
+#### 3) TrustGraph (open source platform framing)
+
+* Positions itself as continuously building a “context harness” via context graphs, combining KG + embeddings + retrieval for agents. ([GitHub][9])
+
+#### 4) Academic agent-memory graphs
+
+* **AriGraph**: agents build and update a memory graph integrating semantic + episodic memory; shows benefits in interactive environments; code is available. ([arXiv][20])
+* **REMem** (OpenReview, 2026): focuses on constructing and reasoning with episodic memory via a hybrid memory graph + iterative retrieval tools (very aligned with your “decision tracing + context” theme). ([OpenReview][21])
+
+---
+
+### D) Decision tracing / provenance tooling (the “why” layer)
+
+This splits into two related but distinct things:
+
+#### 1) System-of-systems provenance (data flow + accountability)
+
+* “Decision provenance” frames the problem as exposing decision pipelines and data flows across interconnected systems; this is the “auditability” basis. 
+* W3C **PROV** is the standard model family for provenance interchange. ([W3C][6])
+
+#### 2) LLM/agent execution traces (observability)
+
+* LangSmith supports OpenTelemetry-based tracing (capture tool calls, prompts, steps). ([LangChain Docs][11])
+* Langfuse is open-source tracing/observability for LLM apps. ([Langfuse][12])
+
+**Implementation pattern (important):**
+Most production teams do **not** store raw “chain-of-thought” as the “decision trace.” Instead they store:
+
+* inputs/outputs,
+* retrieved evidence (doc IDs, graph nodes/edges),
+* tool calls + tool outputs,
+* a short **rationale summary**,
+* and links/provenance edges tying it all together.
+
+That gives auditability without turning your logs into a privacy/security nightmare.
+
+---
+
+### E) “Operational context graphs” in enterprise data stacks (governance + lineage + metadata)
+
+If your goal is “agents grounded in enterprise reality,” you often need the **metadata graph** too:
+
+* **DataHub**: open-source metadata platform (LinkedIn-origin) that explicitly uses a real-time “metadata graph” concept in its ecosystem. ([docs.datahub.com][22])
+* **OpenLineage** (standard) + **Marquez** (reference implementation) for collecting lineage events and storing/visualizing lineage metadata. ([OpenLineage][23])
+
+These don’t “compete” with your agent context graph; they often become **inputs** into it (e.g., “this dataset is stale” → affects what the agent should trust).
+
+---
+
+## 5) Use cases where context graphs are compelling right now
+
+Here are the strongest current use cases (where people are actually paying/building):
+
+1. **Enterprise copilots & agents that need continuity across sessions**
+
+   * remembering user preferences, open tasks, commitments, exceptions
+   * graph memory helps avoid “amnesia” and supports multi-hop recall
+     (This is the motivation in Zep/Graphiti and Neo4j agent memory.) ([arXiv][2])
+
+2. **Complex investigative Q&A over internal corpora**
+
+   * “connect the dots across many documents”
+     GraphRAG was built for this kind of question-focused summarization. ([arXiv][24])
+
+3. **Regulated domains: audit + explainability**
+
+   * show “what evidence was used,” “what policy applied,” “who/what approved it,” “what changed since last time”
+     This ties directly to provenance and decision provenance. 
+
+4. **Operational decision support with dynamic truth**
+
+   * where facts change (pricing, policies, product availability, org structure)
+   * temporal/contextual KGs reduce “stale truth” failures
+     (Context Graph / temporal KG lines of work.) ([arXiv][1])
+
+5. **Impact analysis & governance-aware AI**
+
+   * “If we change this metric definition, what dashboards/models/agents break?”
+   * needs lineage + ownership + policy constraints
+     (Atlan/DataHub/OpenLineage style graphs feed this.) ([Atlan][4])
+
+---
+
+## 6) Where the research is going (and who’s doing it)
+
+### Big direction 1: from “static KG” → “temporal + provenance + context-aware KG”
+
+* Academic “Context Graph” definition and reasoning paradigm (CGR³). ([arXiv][1])
+* Temporal KG surveys indicate sustained research focus on modeling evolving facts. ([arXiv][18])
+
+### Big direction 2: from “RAG chunks” → “structured retrieval over graphs”
+
+* GraphRAG (Microsoft Research) + LazyGraphRAG (cost-quality scaling). ([arXiv][24])
+* Broader GraphRAG survey literature (2025) plus follow-on work like filtering/integration techniques. ([arXiv][17])
+* Efficiency work like ReMindRAG (LLM-guided KG traversal with cost-efficiency focus). ([arXiv][25])
+
+### Big direction 3: agent “world models” and episodic memory graphs
+
+* AriGraph (episodic + semantic memory graphs; code available). ([arXiv][20])
+* Zep/Graphiti (temporal KG memory layer; benchmarks). ([arXiv][2])
+* REMem (episodic recollection + reasoning over a memory graph). ([OpenReview][21])
+
+### Big direction 4: decision provenance becomes a first-class requirement
+
+* “Decision provenance” research motivates provenance for accountability across pipelines/systems. 
+* Standardization anchors (W3C PROV) + practical lineage standards (OpenLineage). ([W3C][6])
+
+---
+
+## 7) Gaps and unsolved problems (this is where “opportunity” lives)
+
+If you want to do research *or* build something defensible, these are the most valuable gaps:
+
+### 1) Reliable graph construction from messy reality
+
+Entity/relation extraction + dedup + schema alignment is still brittle:
+
+* aliasing (“Sam Altman” vs “Samuel Altman”),
+* contradictory facts,
+* implicit events,
+* ambiguous time ranges.
+
+### 2) “Truth maintenance” with time + provenance
+
+Once you store multiple claims with different sources and time validity, you need:
+
+* conflict resolution policies,
+* trust scoring,
+* query-time selection rules (“what should the agent treat as true?”).
+
+### 3) Context selection is still more art than science
+
+Even with a context graph, you must choose:
+
+* which subgraph to retrieve,
+* how big it can be (token budget),
+* how to summarize without losing critical constraints.
+
+GraphRAG/LazyGraphRAG are steps, but context assembly is a big open space. ([arXiv][24])
+
+### 4) Decision traces that are useful *and* safe
+
+The hard part is not “logging everything,” it’s:
+
+* what’s the **minimal** trace that supports auditing/debugging,
+* without leaking sensitive info,
+* while staying robust to prompt injection / tool manipulation.
+
+### 5) Evaluation is underdeveloped and fragmented
+
+We have benchmarks (DMR/LongMemEval in Zep’s work; episodic memory benchmarks emerging), but:
+
+* cross-domain, real enterprise eval is still immature,
+* “context correctness” and “decision trace quality” are hard to measure. ([arXiv][2])
+
+### 6) Interoperability: no shared “context graph schema”
+
+We have standards for provenance (PROV) and lineage events (OpenLineage), but there is no widely adopted standard for:
+
+* agent intents/goals,
+* tool-call semantics,
+* memory episodes,
+* reasoning trace structures.
+
+That’s a big product + standards opportunity.
+
+---
+
+## 8) Concrete “who” list (companies/labs + what they’re building)
+
+### Open source / platform implementations
+
+* **Microsoft Research / Microsoft**: GraphRAG, LazyGraphRAG. ([arXiv][24])
+* **Neo4j**: GraphRAG tooling + “Agent Memory” context-graph memory system. ([GitHub][15])
+* **Zep**: Graphiti open source; Zep memory layer and temporal KG architecture. ([GitHub][19])
+* **TrustGraph**: open-source “context harness” / context graph platform. ([GitHub][9])
+* **LangChain ecosystem**: LangSmith tracing + OpenTelemetry integration for LLM apps. ([LangChain Docs][11])
+* **Langfuse**: open-source LLM observability/tracing. ([Langfuse][12])
+* **DataHub**: open-source metadata platform (metadata graph). ([docs.datahub.com][22])
+* **OpenLineage + Marquez**: lineage/provenance collection and storage (critical for governance-grade context). ([OpenLineage][23])
+
+### Enterprise KG vendors pushing “KG + GenAI”
+
+* **Stardog**: pushes “LLM + Knowledge Graph” fusion as enterprise GenAI architecture; emphasizes grounding and policy invariants beyond vector DBs. ([Stardog Union][26])
+
+### Academic / research labs (examples tied to the papers above)
+
+* **Microsoft Research** (GraphRAG line). ([Microsoft][16])
+* **AIRI Institute** (AriGraph code repo is under AIRI-Institute org). ([GitHub][27])
+* Broader academic community working on temporal/contextual KGs and KG reasoning (surveys show a large body of work). ([arXiv][18])
+
+---
+
+## 9) If you want a crisp working definition (useful for your research)
+
+If your focus is **agents + intent + decision tracing**, a good working definition is:
+
+**A context graph is a temporally-aware, provenance-rich graph memory that connects:**
+
+* the user’s **intent/goals**,
+* the agent’s **observations and retrieved evidence**,
+* the agent’s **actions/tool calls**,
+* the resulting **decisions/outcomes**,
+* with links back to **sources, permissions, and lineage**,
+  so the system can retrieve the right context *and* explain “why” it did what it did.
+
+This aligns with:
+
+* the academic push to add context like time/provenance to KG reasoning ([arXiv][1])
+* and the agent-memory push to store episodic + semantic memory plus traces ([arXiv][2])
+
+---
+
+## 10) A practical “starter map” of tools to look at (in the order I’d review)
+
+If your goal is to quickly build intuition:
+
+1. **Microsoft GraphRAG** (paper + repo) for the “graph over corpora” story. ([arXiv][24])
+2. **Zep / Graphiti** for temporal memory graphs and “dynamic enterprise context.” ([arXiv][2])
+3. **Neo4j Agent Memory** for “short/long/reasoning memory” + decision traces as first-class data. ([GitHub][3])
+4. **W3C PROV** + **OpenLineage** for how provenance/lineage are modeled in interoperable ways. ([W3C][6])
+5. **LangSmith (OpenTelemetry)** or **Langfuse** for tracing the agent pipeline end-to-end. ([LangChain Docs][11])
+
+---
+
+If you tell me which environment you care about most, I can tailor this into a concrete “research + build” plan:
+
+* **Enterprise copilots** (data governance + permissions heavy),
+* **personal agents** (memory + personalization heavy),
+* **decision support** (auditability heavy),
+* **scientific/analyst tooling** (GraphRAG + synthesis heavy),
+* or **autonomous agents** (planning + episodic memory heavy).
+
+[1]: https://arxiv.org/abs/2406.11160 "[2406.11160] Context Graph"
+[2]: https://arxiv.org/abs/2501.13956?utm_source=chatgpt.com "Zep: A Temporal Knowledge Graph Architecture for Agent Memory"
+[3]: https://github.com/neo4j-labs/agent-memory?tab=readme-ov-file&utm_source=chatgpt.com "GitHub - neo4j-labs/agent-memory: A graph-native memory system for AI ..."
+[4]: https://atlan.com/know/what-is-a-context-graph/?utm_source=chatgpt.com "Context Graph: Definition, Architecture, and Implementation Guide"
+[5]: https://neo4j.com/blog/developer/graphiti-knowledge-graph-memory/?utm_source=chatgpt.com "Graphiti: Knowledge Graph Memory for an Agentic World"
+[6]: https://www.w3.org/TR/prov-overview/?utm_source=chatgpt.com "PROV-Overview - World Wide Web Consortium (W3C)"
+[7]: https://deepwiki.com/neo4j-labs/agent-memory/3.1.3-reasoning-memory?utm_source=chatgpt.com "Reasoning Memory | neo4j-labs/agent-memory | DeepWiki"
+[8]: https://microsoft.github.io/graphrag/?utm_source=chatgpt.com "Welcome - GraphRAG"
+[9]: https://github.com/trustgraph-ai/trustgraph?utm_source=chatgpt.com "GitHub - trustgraph-ai/trustgraph: Graph powered context harness for AI ..."
+[10]: https://neo4j.com/blog/developer/modeling-agent-memory/?utm_source=chatgpt.com "Modeling Agent Memory - Graph Database & Analytics"
+[11]: https://docs.langchain.com/langsmith/trace-with-opentelemetry?utm_source=chatgpt.com "Trace with OpenTelemetry - Docs by LangChain"
+[12]: https://langfuse.com/docs/observability/overview?utm_source=chatgpt.com "LLM Observability & Application Tracing (Open Source) - Langfuse"
+[13]: https://github.com/microsoft/graphrag?utm_source=chatgpt.com "GitHub - microsoft/graphrag: A modular graph-based Retrieval-Augmented ..."
+[14]: https://www.microsoft.com/en-us/research/blog/lazygraphrag-setting-a-new-standard-for-quality-and-cost/?utm_source=chatgpt.com "LazyGraphRAG: Setting a new standard for quality and cost"
+[15]: https://github.com/neo4j/neo4j-graphrag-python?utm_source=chatgpt.com "Neo4j GraphRAG Package for Python - GitHub"
+[16]: https://www.microsoft.com/en-us/research/project/graphrag/publications/?utm_source=chatgpt.com "Project GraphRAG - Microsoft Research: Publications"
+[17]: https://arxiv.org/abs/2501.00309?utm_source=chatgpt.com "Retrieval-Augmented Generation with Graphs (GraphRAG)"
+[18]: https://arxiv.org/abs/2403.04782?utm_source=chatgpt.com "[2403.04782] A Survey on Temporal Knowledge Graph: Representation ..."
+[19]: https://github.com/getzep/graphiti?utm_source=chatgpt.com "GitHub - getzep/graphiti: Build Real-Time Knowledge Graphs for AI Agents"
+[20]: https://arxiv.org/abs/2407.04363?utm_source=chatgpt.com "AriGraph: Learning Knowledge Graph World Models with Episodic Memory for LLM Agents"
+[21]: https://openreview.net/forum?id=fugnQxbvMm&utm_source=chatgpt.com "REMem: Reasoning with Episodic Memory in Language Agent"
+[22]: https://docs.datahub.com/docs/introduction?utm_source=chatgpt.com "Introduction | DataHub"
+[23]: https://openlineage.io/?utm_source=chatgpt.com "Home | OpenLineage"
+[24]: https://arxiv.org/abs/2404.16130?utm_source=chatgpt.com "[2404.16130] From Local to Global: A Graph RAG Approach to ... - arXiv.org"
+[25]: https://arxiv.org/abs/2510.13193?utm_source=chatgpt.com "ReMindRAG: Low-Cost LLM-Guided Knowledge Graph Traversal for Efficient RAG"
+[26]: https://www.stardog.com/blog/how-ai-uses-stardog/?utm_source=chatgpt.com "How AI Uses Stardog"
+[27]: https://github.com/AIRI-Institute/AriGraph?utm_source=chatgpt.com "GitHub - AIRI-Institute/AriGraph"
